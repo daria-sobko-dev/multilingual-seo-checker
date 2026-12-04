@@ -1,0 +1,275 @@
+---
+import Layout from '../layouts/Layout.astro';
+
+const title = 'Multilingual SEO Checker: test hreflang, lang and canonical tags';
+const description =
+  'Free tool that checks a multilingual page in seconds: hreflang codes and return links, html lang, canonical and Open Graph. No sign-up.';
+
+const checks = [
+  ['hreflang codes', 'Every code is a valid ISO 639-1 language with an optional ISO 3166-1 country. Catches "en-UK", "jp", "en_US" and country-only codes.'],
+  ['Return links', 'Opens each language version and confirms it links back. Hreflang without a return link is ignored by Google.'],
+  ['Self-reference and x-default', 'The page lists itself, and x-default tells search engines where to send everyone else.'],
+  ['Canonical', 'Each translation is canonical to itself. Translations pointing their canonical to the English page is the most common bug.'],
+  ['html lang', 'The language in <html lang> matches the hreflang of the page.'],
+  ['Open Graph', 'Title, description, image and og:locale, so shared links look right in every language.'],
+];
+
+const faq = [
+  [
+    'What is hreflang?',
+    'Hreflang is a link in the page head that tells search engines which language and country a page is for, and where its other language versions are. It helps Google show the German page to German users instead of the English one.',
+  ],
+  [
+    'Why does hreflang need return links?',
+    'Google trusts a hreflang link only if the other page links back. If the English page points to the German one, the German page must point back to the English one, or both links are ignored.',
+  ],
+  [
+    'Is "en-UK" a valid hreflang?',
+    'No. The country part must be an ISO 3166-1 code, and the code for the United Kingdom is GB, so use "en-GB".',
+  ],
+  [
+    'Does the checker store the pages I check?',
+    'No. Pages are fetched, analysed in memory and discarded. Only the result is cached for five minutes so repeated checks are fast.',
+  ],
+];
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebApplication',
+      name: 'Multilingual SEO Checker',
+      url: new URL('/', Astro.site).href,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Any',
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      description,
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+    },
+  ],
+};
+---
+
+<Layout title={title} description={description}>
+  <script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <span class="logo" aria-hidden="true">文A</span>
+      <span class="brand">Multilingual SEO Checker</span>
+      <span class="badge">Free · no sign-up</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>Is your multilingual site set up for search?</h1>
+        <p class="lead">
+          Paste any page. In a few seconds you see whether search engines can match its language versions:
+          hreflang, return links, <code>lang</code>, canonical and Open Graph.
+        </p>
+
+        <form id="check-form" class="check-form" novalidate>
+          <label for="url">Page address</label>
+          <div class="row">
+            <input
+              id="url"
+              name="url"
+              type="text"
+              inputmode="url"
+              autocomplete="url"
+              spellcheck="false"
+              placeholder="example.com/de/"
+              aria-describedby="url-error"
+              required
+            />
+            <button type="submit" id="submit">Check page</button>
+          </div>
+          <p id="url-error" class="field-error" role="alert"></p>
+          <p class="examples">
+            Try:{' '}
+            <button type="button" class="example" data-url="https://www.ukrainer.net/en/">ukrainer.net/en/</button>
+          </p>
+        </form>
+      </div>
+    </section>
+
+    <section id="result" class="wrap result" aria-live="polite" hidden></section>
+
+    <section class="wrap info" aria-labelledby="what-heading">
+      <h2 id="what-heading">What the checker tests</h2>
+      <ul class="grid">
+        {
+          checks.map(([name, text]) => (
+            <li>
+              <h3>{name}</h3>
+              <p>{text}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="wrap info" aria-labelledby="faq-heading">
+      <h2 id="faq-heading">Questions</h2>
+      {
+        faq.map(([q, a]) => (
+          <details class="faq">
+            <summary>{q}</summary>
+            <p>{a}</p>
+          </details>
+        ))
+      }
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    Built by Daria Sobko ·
+    <a href="https://github.com/daria-sobko-dev/multilingual-seo-checker">Source on GitHub</a>
+  </footer>
+</Layout>
+
+<script>
+  import { renderReport, renderLoading, renderError } from '../scripts/render';
+
+  type DataLayerEvent = Record<string, unknown>;
+  const track = (event: DataLayerEvent) => ((window as any).dataLayer ||= []).push(event);
+
+  const form = document.getElementById('check-form') as HTMLFormElement;
+  const input = document.getElementById('url') as HTMLInputElement;
+  const submit = document.getElementById('submit') as HTMLButtonElement;
+  const error = document.getElementById('url-error') as HTMLElement;
+  const result = document.getElementById('result') as HTMLElement;
+
+  let controller: AbortController | null = null;
+
+  function domainOf(value: string): string {
+    try {
+      return new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`).hostname;
+    } catch {
+      return '';
+    }
+  }
+
+  function showFieldError(message: string) {
+    error.textContent = message;
+    input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+
+  async function check(value: string) {
+    const url = value.trim();
+    if (!url) {
+      showFieldError('Enter a page address, for example example.com/de/');
+      input.focus();
+      return;
+    }
+    if (!domainOf(url).includes('.')) {
+      showFieldError('This does not look like a web address.');
+      input.focus();
+      return;
+    }
+    showFieldError('');
+
+    controller?.abort();
+    controller = new AbortController();
+    submit.disabled = true;
+    submit.textContent = 'Checking…';
+    renderLoading(result);
+    track({ event: 'seo_check_start', check_domain: domainOf(url) });
+
+    const params = new URLSearchParams({ url });
+    history.replaceState(null, '', `?${params}`);
+
+    try {
+      const res = await fetch(`/api/check?${params}`, { signal: controller.signal });
+      const data = await res.json();
+      if (!res.ok) throw Object.assign(new Error(data.error || 'The check failed.'), { code: data.code });
+      renderReport(result, data);
+      track({
+        event: 'seo_check_complete',
+        check_domain: domainOf(url),
+        score: data.score,
+        fail_count: data.counts.fail,
+        hreflang_count: data.alternates.length,
+      });
+    } catch (e: any) {
+      if (e.name === 'AbortError') return;
+      renderError(result, e.message || 'The check failed. Try again.');
+      track({ event: 'seo_check_error', error_code: e.code || 'unknown' });
+    } finally {
+      submit.disabled = false;
+      submit.textContent = 'Check page';
+    }
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    check(input.value);
+  });
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.example')) {
+    button.addEventListener('click', () => {
+      input.value = button.dataset.url ?? '';
+      check(input.value);
+    });
+  }
+
+  // Shared links: /?url=example.com runs the check right away.
+  const shared = new URLSearchParams(location.search).get('url');
+  if (shared) {
+    input.value = shared;
+    check(shared);
+  }
+</script>
+
+<style>
+  .top { background: var(--brand); color: #fff; }
+  .top-inner { display: flex; align-items: center; gap: 10px; min-height: 56px; flex-wrap: wrap; }
+  .logo {
+    display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
+    background: var(--accent); font-weight: 700; font-size: 14px;
+  }
+  .brand { font-weight: 700; }
+  .badge { margin-left: auto; font-size: 13px; opacity: 0.85; }
+
+  .hero { background: var(--brand); color: #fff; padding: 40px 0 48px; }
+  h1 { font-size: clamp(1.8rem, 5vw, 2.8rem); line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.02em; }
+  .lead { font-size: 1.1rem; max-width: 640px; margin: 0 0 28px; color: #d7e6e4; }
+  .lead code { color: #fff; }
+
+  .check-form { background: var(--card); color: var(--ink); border-radius: var(--radius); padding: 18px; max-width: 680px; }
+  .check-form label { font-weight: 600; display: block; margin-bottom: 6px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row input {
+    flex: 1 1 220px; min-width: 0; font: inherit; padding: 12px 14px;
+    border: 1.5px solid var(--line); border-radius: 10px;
+  }
+  .row input[aria-invalid='true'] { border-color: var(--fail); }
+  .row button {
+    flex: 0 0 auto; font: inherit; font-weight: 700; padding: 12px 22px; border: 0; border-radius: 10px;
+    background: var(--accent); color: #fff; cursor: pointer;
+  }
+  .row button:disabled { opacity: 0.7; cursor: progress; }
+  .field-error { color: var(--fail); margin: 8px 0 0; min-height: 1.2em; font-size: 0.95rem; }
+  .examples { margin: 6px 0 0; color: var(--muted); font-size: 0.95rem; }
+  .example {
+    font: inherit; background: none; border: 0; padding: 0; color: var(--brand);
+    text-decoration: underline; cursor: pointer;
+  }
+
+  .result { margin-top: 28px; }
+  .info { margin-top: 48px; }
+  .info h2 { font-size: 1.5rem; margin: 0 0 16px; }
+  .grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+  .grid li { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .grid h3 { margin: 0 0 6px; font-size: 1.05rem; }
+  .grid p { margin: 0; color: var(--muted); }
+  .faq { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 10px; }
+  .faq summary { font-weight: 600; cursor: pointer; }
+  .faq p { margin: 10px 0 0; color: var(--muted); }
+  .footer { margin-top: 48px; padding: 24px 0 40px; color: var(--muted); font-size: 0.95rem; border-top: 1px solid var(--line); }
+</style>
