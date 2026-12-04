@@ -6,7 +6,7 @@ to fix each one.
 
 [![CI](https://github.com/daria-sobko-dev/multilingual-seo-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/daria-sobko-dev/multilingual-seo-checker/actions/workflows/ci.yml)
 
-**Live:** _add your Vercel URL here_
+**Live:** https://multilingual-seo.vercel.app/
 
 ## Why
 
